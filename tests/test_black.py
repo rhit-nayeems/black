@@ -4119,6 +4119,45 @@ class TestFileCollection:
         expected = [root / "z.py"]
         assert_collected_sources([root], expected, root=root)
 
+    def test_gitignore_trailing_slash_matches_only_directories(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / ".gitignore").write_text("generated.py/\n", encoding="utf-8")
+        kept = tmp_path / "generated.py"
+        kept.touch()
+        ignored = tmp_path / "nested" / "generated.py"
+        ignored.mkdir(parents=True)
+        (ignored / "child.py").touch()
+
+        assert_collected_sources([tmp_path], [kept], root=tmp_path)
+
+    def test_gitignore_directory_negation_allows_recursive_discovery(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / ".gitignore").write_text(
+            "*\n!*/\n!*.py\n!.gitignore\n", encoding="utf-8"
+        )
+        expected = [
+            tmp_path / name for name in ("file1.py", "a/file2.py", "a/b/file3.py")
+        ]
+        for path in expected:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+        assert_collected_sources([tmp_path], expected, root=tmp_path)
+
+    def test_gitignore_directory_negation_does_not_reinclude_child_directory(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / ".gitignore").write_text("*\n!a/\n!*.py\n", encoding="utf-8")
+        kept = tmp_path / "a" / "file.py"
+        ignored = tmp_path / "a" / "b" / "file.py"
+        ignored.parent.mkdir(parents=True)
+        kept.touch()
+        ignored.touch()
+
+        assert_collected_sources([tmp_path], [kept], root=tmp_path)
+
     def test_gitignore_with_utf8_bom(self) -> None:
         # Git skips a UTF-8 byte order mark at the start of a .gitignore, so the first
         # pattern still applies. Some Windows tools save files with one.

@@ -330,6 +330,31 @@ def best_effort_relative_path(path: Path, root: Path) -> Path:
     return _cached_resolve(path).relative_to(root)
 
 
+def _directory_is_ignored(relative_path: str, spec: GitIgnoreSpec) -> bool:
+    # PathSpec gives matches with a directory marker lower priority, even when
+    # the marker matches the trailing slash of the directory being visited.
+    # For direct matches, Git uses the last matching rule regardless of that marker.
+    directory_path = relative_path + "/"
+    for pattern in reversed(spec.patterns):
+        regex = pattern.regex
+        if regex is None:
+            continue
+        if regex.groupindex:
+            # PathSpec captures the directory marker in a named group. A direct
+            # match consumes the final slash, including when */ compiles to
+            # just the marker and can match at any slash in the path.
+            match = regex.fullmatch(directory_path) or regex.fullmatch(
+                directory_path, len(relative_path)
+            )
+        else:
+            match = regex.search(directory_path)
+        if match is not None:
+            return bool(pattern.include)
+
+    # An explicitly selected source can have ancestors we did not visit.
+    return spec.match_file(directory_path)
+
+
 def _path_is_ignored(
     root_relative_path: str,
     root: Path,
@@ -342,11 +367,13 @@ def _path_is_ignored(
     for gitignore_path, pattern in gitignore_dict.items():
         try:
             relative_path = path.relative_to(gitignore_path).as_posix()
-            if is_dir:
-                relative_path = relative_path + "/"
         except ValueError:
             break
-        if pattern.match_file(relative_path):
+        if is_dir:
+            ignored = _directory_is_ignored(relative_path, pattern)
+        else:
+            ignored = pattern.match_file(relative_path)
+        if ignored:
             return True
     return False
 
